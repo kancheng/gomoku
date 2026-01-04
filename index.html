@@ -1,0 +1,1662 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>五子棋 Gomoku</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans TC", "Noto Sans JP", sans-serif; margin: 20px; }
+    .row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+    .panel { min-width: 460px; }
+    canvas { border: 1px solid #aaa; border-radius: 10px; background: #f2d28b; cursor: pointer; }
+    button, select, input[type="range"] { padding: 8px 10px; margin-right: 8px; margin-top: 8px; }
+    .status { margin-top: 10px; line-height: 1.6; }
+    .hint { color: #555; font-size: 13px; margin-top: 8px; line-height: 1.5; }
+    .badge { display:inline-block; padding: 2px 8px; border-radius: 10px; background:#eee; font-size: 12px; }
+    label { display:block; margin-top: 10px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    .small { font-size: 12px; color: #666; }
+    .warn { color: #b40000; font-weight: 700; }
+    .ok { color: #0b6b2f; font-weight: 700; }
+    textarea { width: 100%; min-height: 160px; margin-top: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .row2 { display:flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .row2 > * { margin-top: 6px; }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:#eee; padding: 0 6px; border-radius: 6px; }
+    .divider { height: 1px; background: #e6e6e6; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <h2 id="title"></h2>
+
+  <div class="row">
+    <canvas id="board"></canvas>
+
+    <div class="panel">
+      <div class="grid">
+        <div class="row2">
+          <button id="btnRestart"></button>
+          <button id="btnUndo"></button>
+          <button id="btnPrev"></button>
+          <button id="btnNext"></button>
+        </div>
+
+        <div class="row2" style="align-items:flex-end;">
+          <div style="flex:1; min-width:220px;">
+            <label id="lblMode" for="modeSel"></label>
+            <select id="modeSel">
+              <option value="pvp" data-i18n="mode.pvp"></option>
+              <option value="pve" data-i18n="mode.pve"></option>
+            </select>
+          </div>
+
+          <div style="flex:1; min-width:220px;">
+            <label id="lblLang" for="langSel"></label>
+            <select id="langSel">
+              <option value="zh-Hant">繁體中文</option>
+              <option value="zh-Hans">简体中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+              <option value="fr">Français</option>
+              <option value="de">Deutsch</option>
+            </select>
+            <div class="small" id="langHint"></div>
+          </div>
+        </div>
+
+        <div>
+          <label id="lblHumanColor" for="humanColorSel"></label>
+          <select id="humanColorSel">
+            <option value="black" data-i18n="color.human_black"></option>
+            <option value="white" data-i18n="color.human_white"></option>
+          </select>
+
+          <div class="small" id="modeHint"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div>
+          <label id="lblReplay"></label>
+          <input id="replaySlider" type="range" min="0" max="0" value="0" step="1" style="width:100%;" />
+          <div class="small" id="shortcutHint"></div>
+        </div>
+
+        <div class="status" id="status"></div>
+
+        <div class="divider"></div>
+
+        <div>
+          <div class="row2">
+            <button id="btnExport"></button>
+            <button id="btnImport"></button>
+            <button id="btnCopy"></button>
+            <button id="btnPaste"></button>
+          </div>
+          <textarea id="jsonBox" placeholder=""></textarea>
+          <div class="small" id="exportHint"></div>
+        </div>
+
+        <div class="hint" id="footHint"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // =========================
+  // i18n（多語系字典）
+  // =========================
+  const LANG_KEY = "gomoku_lang";
+  const DEFAULT_LANG = "zh-Hant";
+
+  const I18N = {
+    "zh-Hant": {
+      title: "五子棋 - Gomoku",
+      ui: {
+        restart: "重新開始",
+        undo: "悔棋",
+        prev: "上一步",
+        next: "下一步",
+        export: "匯出 JSON",
+        import: "載入 JSON",
+        copy: "複製 JSON",
+        paste: "貼上 JSON",
+        modeLabel: "模式：",
+        langLabel: "語言：",
+        humanColorLabel: "在 AI 模式下，人類執：",
+        replayLabel: "回放進度（0 = 空盤）：",
+        langHint: "下次開啟會自動使用你選的語言。",
+        modeHint: "提示：切換模式或顏色後會自動重新開始。",
+        shortcutHint: "快捷鍵：← / → 回放；Ctrl+Z 悔棋",
+        exportHint: "匯出內容包含：對局摘要（勝負、步數、時間）、禁手事件記錄、步序。",
+        jsonPlaceholder: "這裡會輸出/貼上 JSON（包含 moves + summary + forbidden_events）",
+        footHint:
+          `<div><span class="badge">摘要</span> 適合後續做對局列表、戰績統計、回放資料庫。</div>
+           <div><span class="badge">禁手</span> 黑棋：長連（6+）、三三、四四；黑棋需剛好五連才算贏。</div>`
+      },
+      mode: { pvp: "人類模式（PvP）", pve: "AI 模式（PvE）" },
+      color: {
+        human_black: "黑（先手）",
+        human_white: "白（後手）",
+        black: "黑",
+        white: "白"
+      },
+      status: {
+        game_over: "遊戲結束",
+        winner: "勝者",
+        mode: "模式",
+        turn: "目前輪到",
+        you: "你",
+        ai: "AI",
+        player: "玩家",
+        moves: "步數",
+        started: "開始",
+        ended: "結束",
+        forbidden_events: "禁手事件",
+        replaying: "回放中",
+        replaying_detail: (idx, total) => `回放中：顯示第 ${idx} 手（共 ${total} 手），此時不可落子。`
+      },
+      msg: {
+        replay_block: "目前在回放模式，請先把 slider 拉回最後一步再繼續下。",
+        forbidden_prefix: "黑棋禁手：",
+        export_ok: "已匯出 JSON（含對局摘要與禁手事件記錄）到文字框。",
+        import_ok: "已載入 JSON。",
+        json_fail: "JSON 解析失敗，請確認格式正確。",
+        copy_ok: "已複製到剪貼簿。",
+        copy_fail: "複製失敗：瀏覽器不允許或沒有權限。",
+        paste_ok: "已從剪貼簿貼上。",
+        paste_fail: "貼上失敗：瀏覽器不允許或沒有權限。"
+      },
+      forb: {
+        occupied: "該位置已有棋子",
+        overline: "長連（6+）",
+        double_three: (n) => `三三（活三=${n}）`,
+        double_four: (n) => `四四（四=${n}）`
+      }
+    },
+
+    "zh-Hans": {
+      title: "五子棋 - Gomoku",
+      ui: {
+        restart: "重新开始",
+        undo: "悔棋",
+        prev: "上一步",
+        next: "下一步",
+        export: "导出 JSON",
+        import: "载入 JSON",
+        copy: "复制 JSON",
+        paste: "粘贴 JSON",
+        modeLabel: "模式：",
+        langLabel: "语言：",
+        humanColorLabel: "在 AI 模式下，人类执：",
+        replayLabel: "回放进度（0 = 空盘）：",
+        langHint: "下次打开会自动使用你选择的语言。",
+        modeHint: "提示：切换模式或颜色后会自动重新开始。",
+        shortcutHint: "快捷键：← / → 回放；Ctrl+Z 悔棋",
+        exportHint: "导出内容包含：对局摘要（胜负、步数、时间）、禁手事件记录、步序。",
+        jsonPlaceholder: "这里会输出/粘贴 JSON（包含 moves + summary + forbidden_events）",
+        footHint:
+          `<div><span class="badge">摘要</span> 适合后续做对局列表、战绩统计、回放数据库。</div>
+           <div><span class="badge">禁手</span> 黑棋：长连（6+）、三三、四四；黑棋需刚好五连才算赢。</div>`
+      },
+      mode: { pvp: "人类模式（PvP）", pve: "AI 模式（PvE）" },
+      color: {
+        human_black: "黑（先手）",
+        human_white: "白（后手）",
+        black: "黑",
+        white: "白"
+      },
+      status: {
+        game_over: "游戏结束",
+        winner: "胜者",
+        mode: "模式",
+        turn: "当前轮到",
+        you: "你",
+        ai: "AI",
+        player: "玩家",
+        moves: "步数",
+        started: "开始",
+        ended: "结束",
+        forbidden_events: "禁手事件",
+        replaying: "回放中",
+        replaying_detail: (idx, total) => `回放中：显示第 ${idx} 手（共 ${total} 手），此时不可落子。`
+      },
+      msg: {
+        replay_block: "当前在回放模式，请先把 slider 拉回最后一步再继续下。",
+        forbidden_prefix: "黑棋禁手：",
+        export_ok: "已导出 JSON（含对局摘要与禁手事件记录）到文本框。",
+        import_ok: "已载入 JSON。",
+        json_fail: "JSON 解析失败，请确认格式正确。",
+        copy_ok: "已复制到剪贴板。",
+        copy_fail: "复制失败：浏览器不允许或没有权限。",
+        paste_ok: "已从剪贴板粘贴。",
+        paste_fail: "粘贴失败：浏览器不允许或没有权限。"
+      },
+      forb: {
+        occupied: "该位置已有棋子",
+        overline: "长连（6+）",
+        double_three: (n) => `三三（活三=${n}）`,
+        double_four: (n) => `四四（四=${n}）`
+      }
+    },
+
+    "en": {
+      title: "Gomoku",
+      ui: {
+        restart: "Restart",
+        undo: "Undo",
+        prev: "Prev",
+        next: "Next",
+        export: "Export JSON",
+        import: "Import JSON",
+        copy: "Copy JSON",
+        paste: "Paste JSON",
+        modeLabel: "Mode:",
+        langLabel: "Language:",
+        humanColorLabel: "In AI mode, human plays:",
+        replayLabel: "Replay progress (0 = empty):",
+        langHint: "Next time you open this page, your language will be restored.",
+        modeHint: "Tip: changing mode or color will restart the game.",
+        shortcutHint: "Shortcuts: ← / → replay; Ctrl+Z undo",
+        exportHint: "Export includes: summary (winner, moves, time), forbidden logs, and move list.",
+        jsonPlaceholder: "JSON output / paste here (moves + summary + forbidden_events)",
+        footHint:
+          `<div><span class="badge">Summary</span> Useful for match history, stats, replay database.</div>
+           <div><span class="badge">Forbidden</span> Black: overline(6+), double-three, double-four; black wins only with exactly 5.</div>`
+      },
+      mode: { pvp: "Human vs Human (PvP)", pve: "Human vs AI (PvE)" },
+      color: {
+        human_black: "Black (first)",
+        human_white: "White (second)",
+        black: "Black",
+        white: "White"
+      },
+      status: {
+        game_over: "Game Over",
+        winner: "Winner",
+        mode: "Mode",
+        turn: "Turn",
+        you: "You",
+        ai: "AI",
+        player: "Player",
+        moves: "Moves",
+        started: "Started",
+        ended: "Ended",
+        forbidden_events: "Forbidden attempts",
+        replaying: "Replaying",
+        replaying_detail: (idx, total) => `Replaying: showing move ${idx} (total ${total}). You cannot place stones now.`
+      },
+      msg: {
+        replay_block: "You are in replay mode. Drag the slider back to the last move to continue playing.",
+        forbidden_prefix: "Black forbidden: ",
+        export_ok: "Exported JSON (with summary & forbidden logs) to the box.",
+        import_ok: "Imported JSON.",
+        json_fail: "JSON parse failed. Please check the format.",
+        copy_ok: "Copied to clipboard.",
+        copy_fail: "Copy failed (permission denied).",
+        paste_ok: "Pasted from clipboard.",
+        paste_fail: "Paste failed (permission denied)."
+      },
+      forb: {
+        occupied: "Cell is already occupied",
+        overline: "Overline (6+)",
+        double_three: (n) => `Double-three (open threes=${n})`,
+        double_four: (n) => `Double-four (fours=${n})`
+      }
+    },
+
+    "ja": {
+      title: "五目並べ",
+      ui: {
+        restart: "リスタート",
+        undo: "一手戻す",
+        prev: "前へ",
+        next: "次へ",
+        export: "JSON 書き出し",
+        import: "JSON 読み込み",
+        copy: "JSON コピー",
+        paste: "JSON ペースト",
+        modeLabel: "モード：",
+        langLabel: "言語：",
+        humanColorLabel: "AI モードで人間の手番：",
+        replayLabel: "リプレイ（0 = 空）：",
+        langHint: "次回起動時も選択した言語が使われます。",
+        modeHint: "ヒント：モード/色を変更すると再スタートします。",
+        shortcutHint: "ショートカット：← / → リプレイ；Ctrl+Z 戻す",
+        exportHint: "書き出し内容：対局要約（勝敗・手数・時間）、禁手ログ、手順。",
+        jsonPlaceholder: "ここに JSON を出力/貼り付け（moves + summary + forbidden_events）",
+        footHint:
+          `<div><span class="badge">要約</span> 対局履歴、統計、リプレイDBに便利。</div>
+           <div><span class="badge">禁手</span> 黒：長連(6+)、三三、四四。黒はちょうど5連で勝ち。</div>`
+      },
+      mode: { pvp: "対人（PvP）", pve: "対AI（PvE）" },
+      color: {
+        human_black: "黒（先手）",
+        human_white: "白（後手）",
+        black: "黒",
+        white: "白"
+      },
+      status: {
+        game_over: "対局終了",
+        winner: "勝者",
+        mode: "モード",
+        turn: "手番",
+        you: "あなた",
+        ai: "AI",
+        player: "プレイヤー",
+        moves: "手数",
+        started: "開始",
+        ended: "終了",
+        forbidden_events: "禁手ログ",
+        replaying: "リプレイ中",
+        replaying_detail: (idx, total) => `リプレイ中：${idx}手目（全${total}手）。この状態では着手できません。`
+      },
+      msg: {
+        replay_block: "リプレイ中です。最後の手まで戻してから続けてください。",
+        forbidden_prefix: "黒の禁手：",
+        export_ok: "JSON を書き出しました（要約＋禁手ログ）。",
+        import_ok: "JSON を読み込みました。",
+        json_fail: "JSON の解析に失敗しました。形式を確認してください。",
+        copy_ok: "クリップボードにコピーしました。",
+        copy_fail: "コピーに失敗しました（権限）。",
+        paste_ok: "クリップボードから貼り付けました。",
+        paste_fail: "貼り付けに失敗しました（権限）。"
+      },
+      forb: {
+        occupied: "すでに石があります",
+        overline: "長連（6+）",
+        double_three: (n) => `三三（活三=${n}）`,
+        double_four: (n) => `四四（四=${n}）`
+      }
+    },
+
+    "fr": {
+      title: "Gomoku",
+      ui: {
+        restart: "Recommencer",
+        undo: "Annuler",
+        prev: "Précédent",
+        next: "Suivant",
+        export: "Exporter JSON",
+        import: "Importer JSON",
+        copy: "Copier JSON",
+        paste: "Coller JSON",
+        modeLabel: "Mode :",
+        langLabel: "Langue :",
+        humanColorLabel: "En mode IA, l'humain joue :",
+        replayLabel: "Relecture (0 = vide) :",
+        langHint: "La langue sélectionnée sera restaurée au prochain lancement.",
+        modeHint: "Astuce : changer le mode ou la couleur redémarre la partie.",
+        shortcutHint: "Raccourcis : ← / → relecture ; Ctrl+Z annuler",
+        exportHint: "Export : résumé (vainqueur, coups, temps), logs des interdits, liste des coups.",
+        jsonPlaceholder: "Sortie / coller JSON ici (moves + summary + forbidden_events)",
+        footHint:
+          `<div><span class="badge">Résumé</span> Pratique pour historique, stats, base de relecture.</div>
+           <div><span class="badge">Interdits</span> Noir : surligne(6+), double-trois, double-quatre ; noir gagne seulement avec 5 exact.</div>`
+      },
+      mode: { pvp: "Humain vs Humain (PvP)", pve: "Humain vs IA (PvE)" },
+      color: {
+        human_black: "Noir (1er)",
+        human_white: "Blanc (2e)",
+        black: "Noir",
+        white: "Blanc"
+      },
+      status: {
+        game_over: "Partie terminée",
+        winner: "Vainqueur",
+        mode: "Mode",
+        turn: "Tour",
+        you: "Vous",
+        ai: "IA",
+        player: "Joueur",
+        moves: "Coups",
+        started: "Début",
+        ended: "Fin",
+        forbidden_events: "Tentatives interdites",
+        replaying: "Relecture",
+        replaying_detail: (idx, total) => `Relecture : coup ${idx} (total ${total}). Impossible de jouer maintenant.`
+      },
+      msg: {
+        replay_block: "Vous êtes en mode relecture. Revenez au dernier coup pour continuer.",
+        forbidden_prefix: "Interdit noir : ",
+        export_ok: "JSON exporté (résumé + logs) dans la zone.",
+        import_ok: "JSON importé.",
+        json_fail: "Échec d'analyse JSON. Vérifiez le format.",
+        copy_ok: "Copié dans le presse-papiers.",
+        copy_fail: "Échec de copie (permission).",
+        paste_ok: "Collé depuis le presse-papiers.",
+        paste_fail: "Échec de collage (permission)."
+      },
+      forb: {
+        occupied: "Case déjà occupée",
+        overline: "Surligne (6+)",
+        double_three: (n) => `Double-trois (ouvert=${n})`,
+        double_four: (n) => `Double-quatre (quatre=${n})`
+      }
+    },
+
+    "de": {
+      title: "Gomoku",
+      ui: {
+        restart: "Neu starten",
+        undo: "Rückgängig",
+        prev: "Zurück",
+        next: "Weiter",
+        export: "JSON exportieren",
+        import: "JSON importieren",
+        copy: "JSON kopieren",
+        paste: "JSON einfügen",
+        modeLabel: "Modus:",
+        langLabel: "Sprache:",
+        humanColorLabel: "Im KI-Modus spielt der Mensch:",
+        replayLabel: "Replay (0 = leer):",
+        langHint: "Beim nächsten Öffnen wird deine Sprache wiederhergestellt.",
+        modeHint: "Tipp: Modus/Farbe ändern startet neu.",
+        shortcutHint: "Shortcuts: ← / → Replay; Ctrl+Z Rückgängig",
+        exportHint: "Export: Zusammenfassung (Sieger, Züge, Zeit), Verbots-Logs, Zugliste.",
+        jsonPlaceholder: "JSON Ausgabe / hier einfügen (moves + summary + forbidden_events)",
+        footHint:
+          `<div><span class="badge">Summary</span> Gut für Historie, Statistiken, Replay-Datenbank.</div>
+           <div><span class="badge">Forbidden</span> Schwarz: Overline(6+), Doppel-Drei, Doppel-Vier; Schwarz gewinnt nur mit exakt 5.</div>`
+      },
+      mode: { pvp: "Mensch vs Mensch (PvP)", pve: "Mensch vs KI (PvE)" },
+      color: {
+        human_black: "Schwarz (1.)",
+        human_white: "Weiß (2.)",
+        black: "Schwarz",
+        white: "Weiß"
+      },
+      status: {
+        game_over: "Spiel beendet",
+        winner: "Sieger",
+        mode: "Modus",
+        turn: "Zug",
+        you: "Du",
+        ai: "KI",
+        player: "Spieler",
+        moves: "Züge",
+        started: "Start",
+        ended: "Ende",
+        forbidden_events: "Verbotene Versuche",
+        replaying: "Replay",
+        replaying_detail: (idx, total) => `Replay: Zug ${idx} (gesamt ${total}). Jetzt ist kein Zug erlaubt.`
+      },
+      msg: {
+        replay_block: "Du bist im Replay-Modus. Zieh den Slider bis zum letzten Zug, um weiterzuspielen.",
+        forbidden_prefix: "Schwarz verboten: ",
+        export_ok: "JSON exportiert (mit Summary & Logs).",
+        import_ok: "JSON importiert.",
+        json_fail: "JSON Parsing fehlgeschlagen. Bitte Format prüfen.",
+        copy_ok: "In die Zwischenablage kopiert.",
+        copy_fail: "Kopieren fehlgeschlagen (Berechtigung).",
+        paste_ok: "Aus der Zwischenablage eingefügt.",
+        paste_fail: "Einfügen fehlgeschlagen (Berechtigung)."
+      },
+      forb: {
+        occupied: "Feld ist bereits belegt",
+        overline: "Overline (6+)",
+        double_three: (n) => `Doppel-Drei (offen=${n})`,
+        double_four: (n) => `Doppel-Vier (vier=${n})`
+      }
+    }
+  };
+
+  function getLang() {
+    const v = localStorage.getItem(LANG_KEY);
+    return (v && I18N[v]) ? v : DEFAULT_LANG;
+  }
+
+  function setLang(lang) {
+    if (!I18N[lang]) return;
+    localStorage.setItem(LANG_KEY, lang);
+  }
+
+  let lang = getLang();
+  const t = () => I18N[lang];
+
+  // =========================
+  // 遊戲參數
+  // =========================
+  const N = 15;
+  const cellSize = 36;
+  const padding = 34;
+  const stoneRadius = 14;
+
+  const canvas = document.getElementById("board");
+  const ctx = canvas.getContext("2d");
+  canvas.width = padding * 2 + cellSize * (N - 1);
+  canvas.height = padding * 2 + cellSize * (N - 1);
+
+  const Mode = { PVP: "pvp", PVE: "pve" };
+  let mode = Mode.PVP;
+
+  // 1=黑, 2=白
+  let humanPlayer = 1;
+  let aiPlayer = 2;
+
+  // 狀態
+  let board, moves, currentPlayer, gameOver, winner;
+  let lastMessage = "";
+
+  let replayIndex = 0;
+  let hoverCell = null;
+
+  let gameStartedAt = null;
+  let gameEndedAt = null;
+  let forbiddenEvents = [];
+
+  // UI
+  const titleEl = document.getElementById("title");
+  const modeSel = document.getElementById("modeSel");
+  const langSel = document.getElementById("langSel");
+  const humanColorSel = document.getElementById("humanColorSel");
+
+  const btnRestart = document.getElementById("btnRestart");
+  const btnUndo = document.getElementById("btnUndo");
+  const btnPrev = document.getElementById("btnPrev");
+  const btnNext = document.getElementById("btnNext");
+
+  const lblMode = document.getElementById("lblMode");
+  const lblLang = document.getElementById("lblLang");
+  const lblHumanColor = document.getElementById("lblHumanColor");
+  const lblReplay = document.getElementById("lblReplay");
+  const langHint = document.getElementById("langHint");
+  const modeHint = document.getElementById("modeHint");
+  const shortcutHint = document.getElementById("shortcutHint");
+
+  const statusEl = document.getElementById("status");
+  const slider = document.getElementById("replaySlider");
+
+  const btnExport = document.getElementById("btnExport");
+  const btnImport = document.getElementById("btnImport");
+  const btnCopy = document.getElementById("btnCopy");
+  const btnPaste = document.getElementById("btnPaste");
+  const jsonBox = document.getElementById("jsonBox");
+  const exportHint = document.getElementById("exportHint");
+  const footHint = document.getElementById("footHint");
+
+  function nowISO() { return new Date().toISOString(); }
+
+  function coordOf(i, j) {
+    const col = String.fromCharCode("A".charCodeAt(0) + i);
+    return `${col}${j + 1}`;
+  }
+
+  function applyI18n() {
+    // 基本文字
+    titleEl.textContent = t().title;
+
+    btnRestart.textContent = t().ui.restart;
+    btnUndo.textContent = t().ui.undo;
+    btnPrev.textContent = t().ui.prev;
+    btnNext.textContent = t().ui.next;
+
+    btnExport.textContent = t().ui.export;
+    btnImport.textContent = t().ui.import;
+    btnCopy.textContent = t().ui.copy;
+    btnPaste.textContent = t().ui.paste;
+
+    lblMode.textContent = t().ui.modeLabel;
+    lblLang.textContent = t().ui.langLabel;
+    lblHumanColor.textContent = t().ui.humanColorLabel;
+    lblReplay.textContent = t().ui.replayLabel;
+
+    langHint.textContent = t().ui.langHint;
+    modeHint.textContent = t().ui.modeHint;
+    shortcutHint.textContent = t().ui.shortcutHint;
+
+    exportHint.textContent = t().ui.exportHint;
+    jsonBox.placeholder = t().ui.jsonPlaceholder;
+    footHint.innerHTML = t().ui.footHint;
+
+    // select option i18n
+    for (const opt of modeSel.querySelectorAll("option[data-i18n]")) {
+      const k = opt.getAttribute("data-i18n").split(".");
+      opt.textContent = t()[k[0]][k[1]];
+    }
+    for (const opt of humanColorSel.querySelectorAll("option[data-i18n]")) {
+      const k = opt.getAttribute("data-i18n").split(".");
+      opt.textContent = t()[k[0]][k[1]];
+    }
+
+    updateStatus();
+    draw();
+  }
+
+  function syncModeFromUI() {
+    mode = modeSel.value;
+    const v = humanColorSel.value;
+    humanPlayer = (v === "black") ? 1 : 2;
+    aiPlayer = (humanPlayer === 1) ? 2 : 1;
+  }
+
+  function resetGame() {
+    syncModeFromUI();
+
+    board = Array.from({ length: N }, () => Array(N).fill(0));
+    moves = [];
+    currentPlayer = 1;
+    gameOver = false;
+    winner = null;
+    lastMessage = "";
+
+    replayIndex = 0;
+    hoverCell = null;
+
+    gameStartedAt = nowISO();
+    gameEndedAt = null;
+    forbiddenEvents = [];
+
+    syncReplayUI();
+    draw();
+    updateStatus();
+    maybeAIMove();
+  }
+
+  // ====== 盤面重建 ======
+  function buildBoardFromMoves(count) {
+    if (!moves) moves = [];
+    const b = Array.from({ length: N }, () => Array(N).fill(0));
+    for (let k = 0; k < count && k < moves.length; k++) {
+      const m = moves[k];
+      if (m && typeof m.i === 'number' && typeof m.j === 'number') {
+        b[m.j][m.i] = m.player;
+      }
+    }
+    return b;
+  }
+
+  // ====== 繪圖 ======
+  function draw() {
+    // 防護檢查：確保變數已初始化
+    if (!board) board = Array.from({ length: N }, () => Array(N).fill(0));
+    if (!moves) moves = [];
+    if (typeof replayIndex !== 'number') replayIndex = 0;
+
+    const displayBoard = (replayIndex === moves.length) ? board : buildBoardFromMoves(replayIndex);
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawBoard();
+    drawCoordinates();
+    drawStones(displayBoard);
+    drawLastMoveMarker();
+    drawHoverPreview(displayBoard);
+  }
+
+  function drawBoard() {
+    ctx.save();
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.lineWidth = 1;
+
+    ctx.strokeRect(padding - 1, padding - 1, cellSize * (N - 1) + 2, cellSize * (N - 1) + 2);
+
+    for (let i = 0; i < N; i++) {
+      const x = padding + i * cellSize;
+      const y = padding + i * cellSize;
+
+      ctx.beginPath();
+      ctx.moveTo(x, padding);
+      ctx.lineTo(x, padding + cellSize * (N - 1));
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(padding, y);
+      ctx.lineTo(padding + cellSize * (N - 1), y);
+      ctx.stroke();
+    }
+
+    const starPoints = [[3,3],[3,11],[11,3],[11,11],[7,7]];
+    ctx.fillStyle = "rgba(0,0,0,0.7)";
+    for (const [i,j] of starPoints) {
+      const { x, y } = gridToCanvas(i, j);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawCoordinates() {
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.font = "12px system-ui, -apple-system, Segoe UI, Roboto, Noto Sans TC, Noto Sans JP, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    for (let i = 0; i < N; i++) {
+      const letter = String.fromCharCode("A".charCodeAt(0) + i);
+      const x = padding + i * cellSize;
+      ctx.fillText(letter, x, padding - 18);
+      ctx.fillText(letter, x, padding + cellSize * (N - 1) + 18);
+    }
+
+    for (let j = 0; j < N; j++) {
+      const num = String(j + 1);
+      const y = padding + j * cellSize;
+      ctx.fillText(num, padding - 18, y);
+      ctx.fillText(num, padding + cellSize * (N - 1) + 18, y);
+    }
+    ctx.restore();
+  }
+
+  function drawStones(displayBoard) {
+    if (!displayBoard || !Array.isArray(displayBoard)) return;
+    for (let j = 0; j < N; j++) {
+      if (!displayBoard[j] || !Array.isArray(displayBoard[j])) continue;
+      for (let i = 0; i < N; i++) {
+        const v = displayBoard[j][i];
+        if (v === 0) continue;
+        drawStone(i, j, v, 1.0);
+      }
+    }
+  }
+
+  function drawStone(i, j, player, alpha) {
+    const { x, y } = gridToCanvas(i, j);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    ctx.shadowColor = "rgba(0,0,0,0.35)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 2;
+
+    const g = ctx.createRadialGradient(x - 5, y - 6, 2, x, y, stoneRadius + 2);
+    if (player === 1) {
+      g.addColorStop(0, "#666");
+      g.addColorStop(0.35, "#222");
+      g.addColorStop(1, "#000");
+    } else {
+      g.addColorStop(0, "#fff");
+      g.addColorStop(0.5, "#eee");
+      g.addColorStop(1, "#cfcfcf");
+    }
+
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, stoneRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowColor = "transparent";
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = player === 1 ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.12)";
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawLastMoveMarker() {
+    if (!moves || moves.length === 0) return;
+    if (typeof replayIndex !== 'number') return;
+
+    const idx = (replayIndex === moves.length) ? (moves.length - 1) : (replayIndex - 1);
+    if (idx < 0 || idx >= moves.length) return;
+
+    const last = moves[idx];
+    if (!last || typeof last.i !== 'number' || typeof last.j !== 'number') return;
+    const { x, y } = gridToCanvas(last.i, last.j);
+    ctx.save();
+    ctx.strokeStyle = "rgba(220,0,0,0.85)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - 10, y - 10, 20, 20);
+    ctx.restore();
+  }
+
+  function drawHoverPreview(displayBoard) {
+    if (!hoverCell) return;
+    if (gameOver) return;
+    if (!moves) moves = [];
+    if (replayIndex !== moves.length) return;
+    if (mode === Mode.PVE && currentPlayer !== humanPlayer) return;
+    if (!displayBoard || !Array.isArray(displayBoard)) return;
+
+    const { i, j } = hoverCell;
+    if (!inBoard(i,j)) return;
+    if (!displayBoard[j] || !Array.isArray(displayBoard[j])) return;
+    if (displayBoard[j][i] !== 0) return;
+
+    if (currentPlayer === 1) {
+      const forb = forbiddenReasonIfAny(i, j, 1);
+      if (forb) {
+        const { x, y } = gridToCanvas(i, j);
+        ctx.save();
+        ctx.strokeStyle = "rgba(180,0,0,0.9)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - 14, y - 14, 28, 28);
+        ctx.restore();
+      }
+    }
+    drawStone(i, j, currentPlayer, 0.35);
+  }
+
+  function gridToCanvas(i, j) {
+    return { x: padding + i * cellSize, y: padding + j * cellSize };
+  }
+
+  // ====== 互動 ======
+  canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const cell = canvasToGrid(mx, my);
+    hoverCell = (cell.i === null) ? null : cell;
+    draw();
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    hoverCell = null;
+    draw();
+  });
+
+  canvas.addEventListener("click", (e) => {
+    if (gameOver) return;
+
+    if (replayIndex !== moves.length) {
+      lastMessage = t().msg.replay_block;
+      updateStatus();
+      return;
+    }
+
+    if (mode === Mode.PVE && currentPlayer !== humanPlayer) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const { i, j } = canvasToGrid(mx, my);
+    if (i === null || j === null) return;
+    if (board[j][i] !== 0) return;
+
+    if (currentPlayer === 1) {
+      const forb = forbiddenReasonIfAny(i, j, 1);
+      if (forb) {
+        lastMessage = t().msg.forbidden_prefix + forb;
+        logForbiddenEvent(i, j, forb);
+        updateStatus();
+        return;
+      }
+    }
+
+    lastMessage = "";
+    placeStone(i, j, currentPlayer);
+
+    replayIndex = moves.length;
+    syncReplayUI();
+    maybeAIMove();
+  });
+
+  function canvasToGrid(mx, my) {
+    const dx = mx - padding;
+    const dy = my - padding;
+    const i = Math.round(dx / cellSize);
+    const j = Math.round(dy / cellSize);
+    if (!inBoard(i,j)) return { i: null, j: null };
+
+    const gx = padding + i * cellSize;
+    const gy = padding + j * cellSize;
+    const dist2 = (mx - gx) ** 2 + (my - gy) ** 2;
+    if (dist2 > (cellSize * 0.45) ** 2) return { i: null, j: null };
+    return { i, j };
+  }
+
+  function placeStone(i, j, player) {
+    board[j][i] = player;
+    moves.push({ i, j, player, t: nowISO() });
+
+    if (checkWin(i, j, player)) {
+      gameOver = true;
+      winner = player;
+      gameEndedAt = nowISO();
+    } else {
+      currentPlayer = (player === 1) ? 2 : 1;
+    }
+
+    draw();
+    updateStatus();
+  }
+
+  function logForbiddenEvent(i, j, reason) {
+    forbiddenEvents.push({
+      t: nowISO(),
+      by: currentPlayer === 1 ? "black" : "white",
+      i, j,
+      coord: coordOf(i, j),
+      reason,
+      mode,
+      humanColor: (humanPlayer === 1) ? "black" : "white",
+      lang
+    });
+  }
+
+  // ====== 勝負判定 ======
+  function checkWin(i, j, player) {
+    const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (const [dx, dy] of dirs) {
+      const count = 1 + countLine(i, j, dx, dy, player) + countLine(i, j, -dx, -dy, player);
+      if (player === 1) {
+        if (count === 5) return true;
+      } else {
+        if (count >= 5) return true;
+      }
+    }
+    return false;
+  }
+
+  function countLine(i, j, dx, dy, player) {
+    let c = 0;
+    let x = i + dx, y = j + dy;
+    while (inBoard(x,y) && board[y][x] === player) { c++; x += dx; y += dy; }
+    return c;
+  }
+
+  function inBoard(x, y) { return x >= 0 && x < N && y >= 0 && y < N; }
+
+  // ====== 控制 ======
+  btnRestart.addEventListener("click", resetGame);
+
+  btnUndo.addEventListener("click", () => {
+    if (moves.length === 0) return;
+
+    if (gameOver) { gameOver = false; winner = null; gameEndedAt = null; }
+    lastMessage = "";
+    replayIndex = moves.length;
+
+    if (mode === Mode.PVE) {
+      undoOne();
+      if (moves.length > 0) undoOne();
+    } else {
+      undoOne();
+    }
+
+    board = buildBoardFromMoves(moves.length);
+    currentPlayer = (moves.length === 0) ? 1 : ((moves[moves.length - 1].player === 1) ? 2 : 1);
+
+    replayIndex = moves.length;
+    syncReplayUI();
+    draw();
+    updateStatus();
+    maybeAIMove();
+  });
+
+  function undoOne() {
+    if (moves.length === 0) return;
+    const last = moves.pop();
+    board[last.j][last.i] = 0;
+    currentPlayer = last.player;
+  }
+
+  // 回放
+  function syncReplayUI() {
+    slider.max = String(moves.length);
+    slider.value = String(replayIndex);
+  }
+
+  slider.addEventListener("input", () => {
+    replayIndex = Number(slider.value);
+    draw();
+    updateStatus();
+  });
+
+  btnPrev.addEventListener("click", () => {
+    replayIndex = Math.max(0, replayIndex - 1);
+    syncReplayUI();
+    draw();
+    updateStatus();
+  });
+
+  btnNext.addEventListener("click", () => {
+    replayIndex = Math.min(moves.length, replayIndex + 1);
+    syncReplayUI();
+    draw();
+    updateStatus();
+  });
+
+  // ====== 匯出/載入 JSON（含 summary + 禁手事件） ======
+  btnExport.addEventListener("click", () => {
+    const payload = exportStateWithSummary();
+    jsonBox.value = JSON.stringify(payload, null, 2);
+    lastMessage = t().msg.export_ok;
+    updateStatus();
+  });
+
+  btnImport.addEventListener("click", () => {
+    try {
+      const obj = JSON.parse(jsonBox.value.trim());
+      importState(obj);
+      lastMessage = t().msg.import_ok;
+    } catch {
+      lastMessage = t().msg.json_fail;
+    }
+    updateStatus();
+    draw();
+  });
+
+  btnCopy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(jsonBox.value || "");
+      lastMessage = t().msg.copy_ok;
+    } catch {
+      lastMessage = t().msg.copy_fail;
+    }
+    updateStatus();
+  });
+
+  btnPaste.addEventListener("click", async () => {
+    try {
+      const ttxt = await navigator.clipboard.readText();
+      jsonBox.value = ttxt;
+      lastMessage = t().msg.paste_ok;
+    } catch {
+      lastMessage = t().msg.paste_fail;
+    }
+    updateStatus();
+  });
+
+  function exportStateWithSummary() {
+    const lastMove = moves.length ? moves[moves.length - 1] : null;
+
+    const summary = {
+      firstPlayer: "black",
+      mode,
+      humanColor: (humanPlayer === 1) ? "black" : "white",
+      totalMoves: moves.length,
+      winner: winner ? (winner === 1 ? "black" : "white") : null,
+      gameOver,
+      startedAt: gameStartedAt,
+      endedAt: gameEndedAt,
+      durationMs: (gameStartedAt && gameEndedAt) ? (Date.parse(gameEndedAt) - Date.parse(gameStartedAt)) : null,
+      forbiddenEventCount: forbiddenEvents.length,
+      forbiddenEventsByReason: countBy(forbiddenEvents, e => e.reason),
+      lastMessage,
+      lang
+    };
+
+    return {
+      version: "gomoku_i18n_export_v1",
+      exportedAt: nowISO(),
+      lang,
+      rules: {
+        black_forbidden: ["overline(6+)", "double_three", "double_four"],
+        black_win: "exactly_5",
+        white_win: ">=5"
+      },
+      board: { N, cellSize, padding },
+      summary,
+      forbidden_events: forbiddenEvents,
+      last_move: lastMove ? {
+        i: lastMove.i, j: lastMove.j, coord: coordOf(lastMove.i, lastMove.j),
+        player: lastMove.player === 1 ? "black" : "white",
+        t: lastMove.t || null
+      } : null,
+      moves: moves.map((m, idx) => ({
+        ply: idx + 1,
+        i: m.i, j: m.j,
+        coord: coordOf(m.i, m.j),
+        player: m.player === 1 ? "black" : "white",
+        t: m.t || null
+      })),
+      runtime: { replayIndex }
+    };
+  }
+
+  function countBy(arr, keyFn) {
+    const map = {};
+    for (const x of arr) {
+      const k = String(keyFn(x));
+      map[k] = (map[k] || 0) + 1;
+    }
+    return map;
+  }
+
+  function importState(obj) {
+    // 語言：若檔案內有 lang，優先套用；同時更新 localStorage 與 UI
+    const fileLang = obj?.lang;
+    if (fileLang && I18N[fileLang]) {
+      lang = fileLang;
+      setLang(lang);
+      langSel.value = lang;
+    }
+
+    // 模式/顏色
+    const m = (obj?.summary?.mode === Mode.PVE || obj?.mode === Mode.PVE) ? Mode.PVE : Mode.PVP;
+    mode = m;
+    modeSel.value = mode;
+
+    const hc = (obj?.summary?.humanColor === "white" || obj?.settings?.humanColor === "white") ? "white" : "black";
+    humanColorSel.value = hc;
+    humanPlayer = (hc === "black") ? 1 : 2;
+    aiPlayer = (humanPlayer === 1) ? 2 : 1;
+
+    gameStartedAt = obj?.summary?.startedAt || obj?.created_at || nowISO();
+    gameEndedAt = obj?.summary?.endedAt || null;
+
+    forbiddenEvents = Array.isArray(obj?.forbidden_events) ? obj.forbidden_events : [];
+
+    // 步序
+    const arr = Array.isArray(obj?.moves) ? obj.moves : [];
+    moves = [];
+    board = Array.from({ length: N }, () => Array(N).fill(0));
+    gameOver = false;
+    winner = null;
+    lastMessage = "";
+
+    for (const mm of arr) {
+      const i = Number(mm.i), j = Number(mm.j);
+      const p = (mm.player === "black" || mm.player === 1) ? 1 : (mm.player === "white" || mm.player === 2) ? 2 : null;
+      if (!inBoard(i,j) || !p) continue;
+      if (board[j][i] !== 0) continue;
+
+      board[j][i] = p;
+      moves.push({ i, j, player: p, t: mm.t || null });
+    }
+
+    currentPlayer = (moves.length === 0) ? 1 : ((moves[moves.length - 1].player === 1) ? 2 : 1);
+
+    if (obj?.summary && typeof obj.summary.gameOver === "boolean") {
+      gameOver = obj.summary.gameOver;
+      winner = obj.summary.winner ? (obj.summary.winner === "black" ? 1 : 2) : null;
+    } else if (moves.length > 0) {
+      const last = moves[moves.length - 1];
+      if (checkWin(last.i, last.j, last.player)) {
+        gameOver = true;
+        winner = last.player;
+      }
+    }
+
+    replayIndex = Number(obj?.runtime?.replayIndex);
+    if (!Number.isFinite(replayIndex)) replayIndex = moves.length;
+    replayIndex = Math.max(0, Math.min(moves.length, replayIndex));
+
+    syncReplayUI();
+    applyI18n(); // 重新套用語系並刷新 status
+  }
+
+  // ====== 狀態顯示（多語系） ======
+  function updateStatus() {
+    // 防護檢查：確保變數已初始化
+    if (!moves) moves = [];
+    if (!forbiddenEvents) forbiddenEvents = [];
+    if (typeof currentPlayer !== 'number') currentPlayer = 1;
+    if (typeof gameOver !== 'boolean') gameOver = false;
+    if (typeof replayIndex !== 'number') replayIndex = 0;
+
+    const pName = (p) => (p === 1 ? t().color.black : t().color.white);
+    const modeText = (mode === Mode.PVP) ? t().mode.pvp : t().mode.pve;
+    const who = (mode === Mode.PVE)
+      ? (currentPlayer === humanPlayer ? t().status.you : t().status.ai)
+      : t().status.player;
+
+    const replayText = (replayIndex === moves.length)
+      ? ""
+      : `<div class="warn">${t().status.replaying_detail(replayIndex, moves.length)}</div>`;
+
+    const forbidText = forbiddenEvents.length
+      ? `<div class="small">${t().status.forbidden_events}：<b>${forbiddenEvents.length}</b></div>`
+      : `<div class="small">${t().status.forbidden_events}：0</div>`;
+
+    let msgHtml = "";
+    if (lastMessage) msgHtml = `<div class="warn">${escapeHtml(lastMessage)}</div>`;
+
+    if (winner) {
+      statusEl.innerHTML = `
+        <div><b>${t().status.game_over}</b></div>
+        <div>${t().status.winner}：<b>${pName(winner)}</b></div>
+        <div>${t().status.mode}：${modeText}</div>
+        <div class="small">${t().status.moves}：${moves.length}，${t().status.started}：${gameStartedAt || "-"}，${t().status.ended}：${gameEndedAt || "-"}</div>
+        ${forbidText}
+        ${replayText}
+        ${msgHtml}
+      `;
+      return;
+    }
+
+    statusEl.innerHTML = `
+      <div>${t().status.mode}：<b>${modeText}</b></div>
+      <div>${t().status.turn}：<b>${pName(currentPlayer)}</b>（${who}）</div>
+      <div>${t().status.moves}：<b>${moves.length}</b></div>
+      <div class="small">${t().status.started}：${gameStartedAt || "-"}${gameEndedAt ? `，${t().status.ended}：${gameEndedAt}` : ""}</div>
+      ${mode === Mode.PVE ? `<div class="small">Human：${pName(humanPlayer)}，AI：${pName(aiPlayer)}</div>` : ""}
+      ${forbidText}
+      ${replayText}
+      ${msgHtml}
+    `;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+      .replaceAll('"',"&quot;").replaceAll("'","&#39;");
+  }
+
+  // ====== AI：簡單評分 + 避禁手 ======
+  function maybeAIMove() {
+    if (mode !== Mode.PVE) return;
+    if (gameOver) return;
+    if (replayIndex !== moves.length) return;
+    if (currentPlayer !== aiPlayer) return;
+
+    setTimeout(() => {
+      if (gameOver || currentPlayer !== aiPlayer) return;
+      if (replayIndex !== moves.length) return;
+
+      const move = aiPickMove(aiPlayer);
+      if (!move) return;
+
+      if (aiPlayer === 1) {
+        const forb = forbiddenReasonIfAny(move.i, move.j, 1);
+        if (forb) {
+          const alt = aiPickMoveFallbackAvoidForbidden();
+          if (alt) placeStone(alt.i, alt.j, 1);
+          replayIndex = moves.length;
+          syncReplayUI();
+          return;
+        }
+      }
+
+      placeStone(move.i, move.j, aiPlayer);
+      replayIndex = moves.length;
+      syncReplayUI();
+    }, 80);
+  }
+
+  function aiPickMoveFallbackAvoidForbidden() {
+    const candidates = generateCandidates();
+    for (const c of candidates) {
+      if (board[c.j][c.i] !== 0) continue;
+      if (!forbiddenReasonIfAny(c.i, c.j, 1)) return c;
+    }
+    for (let j=0;j<N;j++) for (let i=0;i<N;i++) {
+      if (board[j][i] !== 0) continue;
+      if (!forbiddenReasonIfAny(i, j, 1)) return {i,j};
+    }
+    return null;
+  }
+
+  function aiPickMove(player) {
+    const opp = (player === 1) ? 2 : 1;
+    const candidates = generateCandidates();
+    if (candidates.length === 0) {
+      const mid = Math.floor(N / 2);
+      return { i: mid, j: mid };
+    }
+
+    const legalCandidates = (player === 1)
+      ? candidates.filter(c => board[c.j][c.i] === 0 && !forbiddenReasonIfAny(c.i, c.j, 1))
+      : candidates.filter(c => board[c.j][c.i] === 0);
+
+    if (legalCandidates.length === 0) return null;
+
+    // 1) win now
+    for (const c of legalCandidates) {
+      board[c.j][c.i] = player;
+      const win = checkWin(c.i, c.j, player);
+      board[c.j][c.i] = 0;
+      if (win) return c;
+    }
+
+    // 2) block opponent win
+    for (const c of legalCandidates) {
+      board[c.j][c.i] = opp;
+
+      let oppCanWin = checkWin(c.i, c.j, opp);
+      if (opp === 1) {
+        const forb = forbiddenReasonIfAny(c.i, c.j, 1);
+        if (forb) oppCanWin = false;
+      }
+
+      board[c.j][c.i] = 0;
+      if (oppCanWin) return c;
+    }
+
+    // 3) score: attack + defend
+    let best = null;
+    let bestScore = -Infinity;
+
+    for (const c of legalCandidates) {
+      const attack = evalMovePattern(c.i, c.j, player);
+      const defend = evalMovePattern(c.i, c.j, opp);
+      const score = attack * 1.0 + defend * 1.15 + centerBonus(c.i, c.j);
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  function centerBonus(i, j) {
+    const mid = (N - 1) / 2;
+    const d = Math.abs(i - mid) + Math.abs(j - mid);
+    return -d * 0.1;
+  }
+
+  function generateCandidates() {
+    if (moves.length === 0) return [];
+    const set = new Set();
+    const r = 2;
+    for (const m of moves) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const i = m.i + dx;
+          const j = m.j + dy;
+          if (!inBoard(i,j)) continue;
+          if (board[j][i] !== 0) continue;
+          set.add(i + "," + j);
+        }
+      }
+    }
+    return Array.from(set).map(s => {
+      const [i, j] = s.split(",").map(Number);
+      return { i, j };
+    });
+  }
+
+  function evalMovePattern(i, j, player) {
+    board[j][i] = player;
+
+    const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    let total = 0;
+    for (const [dx, dy] of dirs) {
+      const info = lineInfo(i, j, dx, dy, player);
+      total += patternScore(info.count, info.openEnds);
+    }
+
+    board[j][i] = 0;
+    return total;
+  }
+
+  function lineInfo(i, j, dx, dy, player) {
+    let count = 1;
+
+    let open1 = 0;
+    let x = i + dx, y = j + dy;
+    while (inBoard(x,y) && board[y][x] === player) { count++; x += dx; y += dy; }
+    if (inBoard(x,y) && board[y][x] === 0) open1 = 1;
+
+    let open2 = 0;
+    x = i - dx; y = j - dy;
+    while (inBoard(x,y) && board[y][x] === player) { count++; x -= dx; y -= dy; }
+    if (inBoard(x,y) && board[y][x] === 0) open2 = 1;
+
+    return { count, openEnds: open1 + open2 };
+  }
+
+  function patternScore(count, openEnds) {
+    if (count >= 5) return 1_000_000;
+    if (count === 4) { if (openEnds === 2) return 200_000; if (openEnds === 1) return 50_000; }
+    if (count === 3) { if (openEnds === 2) return 10_000; if (openEnds === 1) return 1_000; }
+    if (count === 2) { if (openEnds === 2) return 300; if (openEnds === 1) return 60; }
+    if (count === 1) { if (openEnds === 2) return 10; if (openEnds === 1) return 2; }
+    return 0;
+  }
+
+  // ====== 黑棋禁手（回傳 i18n 字串） ======
+  function forbiddenReasonIfAny(i, j, player) {
+    if (player !== 1) return "";
+    if (board[j][i] !== 0) return t().forb.occupied;
+
+    board[j][i] = 1;
+
+    const over = hasOverlineAt(i, j, 1);
+    if (over) { board[j][i] = 0; return t().forb.overline; }
+
+    const th = analyzeThreatsAt(i, j, 1);
+    board[j][i] = 0;
+
+    if (th.openThrees >= 2) return t().forb.double_three(th.openThrees);
+    if (th.fours >= 2) return t().forb.double_four(th.fours);
+    return "";
+  }
+
+  function hasOverlineAt(i, j, player) {
+    const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+    for (const [dx, dy] of dirs) {
+      const count = 1 + countLine(i, j, dx, dy, player) + countLine(i, j, -dx, -dy, player);
+      if (count >= 6) return true;
+    }
+    return false;
+  }
+
+  function analyzeThreatsAt(i, j, player) {
+    const opp = (player === 1) ? 2 : 1;
+    const dirs = [[1,0],[0,1],[1,1],[1,-1]];
+
+    let openThrees = 0;
+    let fours = 0;
+
+    for (const [dx, dy] of dirs) {
+      const s = buildLineString(i, j, dx, dy, player, opp);
+      if (countAnyPattern(s, FOUR_PATTERNS) > 0) fours++;
+      if (countAnyPattern(s, OPEN_THREE_PATTERNS) > 0) openThrees++;
+    }
+    return { openThrees, fours };
+  }
+
+  function buildLineString(i, j, dx, dy, player, opp) {
+    let s = "";
+    for (let k = -4; k <= 4; k++) {
+      const x = i + k * dx;
+      const y = j + k * dy;
+      if (!inBoard(x, y)) { s += "O"; continue; }
+      const v = board[y][x];
+      if (v === 0) s += "_";
+      else if (v === player) s += "X";
+      else s += "O";
+    }
+    return s;
+  }
+
+  function countAnyPattern(s, patterns) {
+    let total = 0;
+    for (const re of patterns) {
+      const m = s.match(re);
+      if (m) total += m.length;
+    }
+    return total;
+  }
+
+  const FOUR_PATTERNS = [
+    /_XXXX_/g,
+    /OXXXX_/g,
+    /_XXXXO/g,
+    /XXXX_/g,
+    /_XXXX/g,
+    /XXX_X/g,
+    /XX_XX/g,
+    /X_XXX/g,
+  ];
+
+  const OPEN_THREE_PATTERNS = [
+    /_XXX_/g,
+    /_XX_X_/g,
+    /_X_XX_/g,
+  ];
+
+  // ====== 匯出/載入 ======
+  btnExport.addEventListener("click", () => {
+    const payload = exportStateWithSummary();
+    jsonBox.value = JSON.stringify(payload, null, 2);
+    lastMessage = t().msg.export_ok;
+    updateStatus();
+  });
+
+  btnImport.addEventListener("click", () => {
+    try {
+      const obj = JSON.parse(jsonBox.value.trim());
+      importState(obj);
+      lastMessage = t().msg.import_ok;
+    } catch {
+      lastMessage = t().msg.json_fail;
+    }
+    updateStatus();
+    draw();
+  });
+
+  btnCopy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(jsonBox.value || "");
+      lastMessage = t().msg.copy_ok;
+    } catch {
+      lastMessage = t().msg.copy_fail;
+    }
+    updateStatus();
+  });
+
+  btnPaste.addEventListener("click", async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      jsonBox.value = txt;
+      lastMessage = t().msg.paste_ok;
+    } catch {
+      lastMessage = t().msg.paste_fail;
+    }
+    updateStatus();
+  });
+
+  function exportStateWithSummary() {
+    const lastMove = moves.length ? moves[moves.length - 1] : null;
+
+    const summary = {
+      firstPlayer: "black",
+      mode,
+      humanColor: (humanPlayer === 1) ? "black" : "white",
+      totalMoves: moves.length,
+      winner: winner ? (winner === 1 ? "black" : "white") : null,
+      gameOver,
+      startedAt: gameStartedAt,
+      endedAt: gameEndedAt,
+      durationMs: (gameStartedAt && gameEndedAt) ? (Date.parse(gameEndedAt) - Date.parse(gameStartedAt)) : null,
+      forbiddenEventCount: forbiddenEvents.length,
+      forbiddenEventsByReason: countBy(forbiddenEvents, e => e.reason),
+      lastMessage,
+      lang
+    };
+
+    return {
+      version: "gomoku_i18n_localstorage_v1",
+      exportedAt: nowISO(),
+      lang,
+      rules: {
+        black_forbidden: ["overline(6+)", "double_three", "double_four"],
+        black_win: "exactly_5",
+        white_win: ">=5"
+      },
+      board: { N, cellSize, padding },
+      summary,
+      forbidden_events: forbiddenEvents,
+      last_move: lastMove ? {
+        i: lastMove.i, j: lastMove.j, coord: coordOf(lastMove.i, lastMove.j),
+        player: lastMove.player === 1 ? "black" : "white",
+        t: lastMove.t || null
+      } : null,
+      moves: moves.map((m, idx) => ({
+        ply: idx + 1,
+        i: m.i, j: m.j,
+        coord: coordOf(m.i, m.j),
+        player: m.player === 1 ? "black" : "white",
+        t: m.t || null
+      })),
+      runtime: { replayIndex }
+    };
+  }
+
+  function countBy(arr, keyFn) {
+    const map = {};
+    for (const x of arr) {
+      const k = String(keyFn(x));
+      map[k] = (map[k] || 0) + 1;
+    }
+    return map;
+  }
+
+  function importState(obj) {
+    const fileLang = obj?.lang;
+    if (fileLang && I18N[fileLang]) {
+      lang = fileLang;
+      setLang(lang);
+      langSel.value = lang;
+    }
+
+    const m = (obj?.summary?.mode === Mode.PVE || obj?.mode === Mode.PVE) ? Mode.PVE : Mode.PVP;
+    mode = m;
+    modeSel.value = mode;
+
+    const hc = (obj?.summary?.humanColor === "white") ? "white" : "black";
+    humanColorSel.value = hc;
+    humanPlayer = (hc === "black") ? 1 : 2;
+    aiPlayer = (humanPlayer === 1) ? 2 : 1;
+
+    gameStartedAt = obj?.summary?.startedAt || nowISO();
+    gameEndedAt = obj?.summary?.endedAt || null;
+    forbiddenEvents = Array.isArray(obj?.forbidden_events) ? obj.forbidden_events : [];
+
+    const arr = Array.isArray(obj?.moves) ? obj.moves : [];
+    moves = [];
+    board = Array.from({ length: N }, () => Array(N).fill(0));
+    gameOver = false;
+    winner = null;
+    lastMessage = "";
+
+    for (const mm of arr) {
+      const i = Number(mm.i), j = Number(mm.j);
+      const p = (mm.player === "black" || mm.player === 1) ? 1 : (mm.player === "white" || mm.player === 2) ? 2 : null;
+      if (!inBoard(i,j) || !p) continue;
+      if (board[j][i] !== 0) continue;
+      board[j][i] = p;
+      moves.push({ i, j, player: p, t: mm.t || null });
+    }
+
+    currentPlayer = (moves.length === 0) ? 1 : ((moves[moves.length - 1].player === 1) ? 2 : 1);
+
+    if (obj?.summary && typeof obj.summary.gameOver === "boolean") {
+      gameOver = obj.summary.gameOver;
+      winner = obj.summary.winner ? (obj.summary.winner === "black" ? 1 : 2) : null;
+    } else if (moves.length > 0) {
+      const last = moves[moves.length - 1];
+      if (checkWin(last.i, last.j, last.player)) {
+        gameOver = true;
+        winner = last.player;
+      }
+    }
+
+    replayIndex = Number(obj?.runtime?.replayIndex);
+    if (!Number.isFinite(replayIndex)) replayIndex = moves.length;
+    replayIndex = Math.max(0, Math.min(moves.length, replayIndex));
+
+    syncReplayUI();
+    applyI18n();
+  }
+
+  // ====== 語言切換（即時生效 + 記憶） ======
+  langSel.addEventListener("change", () => {
+    const newLang = langSel.value;
+    if (!I18N[newLang]) return;
+    lang = newLang;
+    setLang(lang);
+    applyI18n();
+  });
+
+  // ====== 模式切換（重開） ======
+  modeSel.addEventListener("change", resetGame);
+  humanColorSel.addEventListener("change", resetGame);
+
+  // ====== 快捷鍵 ======
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      btnUndo.click();
+      return;
+    }
+    if (e.key === "ArrowLeft") { btnPrev.click(); return; }
+    if (e.key === "ArrowRight") { btnNext.click(); return; }
+  });
+
+  // ====== 初始化：套用 localStorage 語言（預設繁中） ======
+  langSel.value = lang;
+  applyI18n();
+  resetGame();
+})();
+</script>
+</body>
+</html>
+
